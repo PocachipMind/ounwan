@@ -11,6 +11,7 @@
 **Spec:** `docs/superpowers/specs/2026-12-23-self-check-room-design.md`
 
 ## Global Constraints
+- 배포 순서: `006` 마이그레이션 실행 → 그 다음 `app.js` 푸시 (새 화면이 `create_room(p_check)`를 부르므로). 반대 순서(옛 화면 + 새 DB)는 안전.
 - 기존 방은 `need_check = true` (동작 변화 없음).
 - 인정 기준(한 곳에서 정의): `approved_by != null` 또는 (`need_check == false` 이고 `end_photo` 있음).
 - 자기 운동 👍 금지는 그대로 (`approve()` 수정 안 함).
