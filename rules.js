@@ -18,6 +18,9 @@ export function missing(counts, rule) {
   return Math.max(short, rule.weekly - total, 0);
 }
 
+// 인정된 운동인지: 친구가 확인했거나, 확인이 꺼진 방(needCheck=false)이면 끝 사진까지 올린 것
+export const counted = (w, needCheck) => !!w.approved_by || (!needCheck && !!w.end_photo);
+
 // "유산소 1, 근력 2" → [{name:'유산소',min:1},{name:'근력',min:2}]
 export function parseKinds(text) {
   return text.split(',').map(s => s.trim()).filter(Boolean).map(s => {

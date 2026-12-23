@@ -1,5 +1,14 @@
 import assert from 'node:assert';
-import { summarize, missing, totalMinutes, buddy, parseKinds, kindsText } from './rules.js';
+import { summarize, missing, totalMinutes, buddy, parseKinds, kindsText, counted } from './rules.js';
+
+// 인정 기준: 친구 확인됨, 또는 확인 꺼진 방이면 끝 사진만 있어도
+assert.equal(counted({ approved_by: 'x', end_photo: 'p' }, true), true);
+assert.equal(counted({ approved_by: null, end_photo: 'p' }, true), false);
+assert.equal(counted({ approved_by: null, end_photo: 'p' }, false), true);
+assert.equal(counted({ approved_by: null, end_photo: null }, false), false); // 운동 중
+// 같은 운동이 확인 끈 방/켠 방에 같이 공유 → 끈 방에서만 인정
+const shared = { approved_by: null, end_photo: 'p' };
+assert.deepEqual([counted(shared, false), counted(shared, true)], [true, false]);
 
 const R = { weekly: 3, kinds: [{ name: '유산소', min: 1 }, { name: '근력', min: 2 }], coupons: 3 };
 const c = (cardio, strength) => ({ 유산소: cardio, 근력: strength });
