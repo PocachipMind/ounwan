@@ -1,5 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/+esm';
-import { summarize, weekStart, totalMinutes, buddy, parseKinds, kindsText } from './rules.js';
+import { summarize, weekStart, totalMinutes, buddy, parseKinds, kindsText, counted } from './rules.js';
 
 // Supabase > Settings > API Keys 의 publishable 키 (브라우저 공개용, RLS로 보호)
 const SUPABASE_URL = 'https://ihbwffqdhjhjnwtyytsm.supabase.co';
@@ -71,7 +71,11 @@ const memberIds = () => roomMembers().map(m => m.user_id);
 // 운영자(관리자 계정)는 참가자가 아님: 횟수/벌금/콕 대상에서 빠짐
 const isOp = uid => !!prof(uid)?.is_admin;
 const players = () => memberIds().filter(id => !isOp(id));
-const statsOf = uid => summarize(roomWs().filter(w => w.user_id === uid && w.approved_by),
+// 방이 친구 확인을 요구하는지 (값이 없으면 안전하게 요구한다고 봄)
+const needCheck = () => room()?.need_check !== false;
+// 내가 속한 방 중 하나라도 인정하면 인정된 운동 (홈의 전체 운동 횟수용)
+const countedAnywhere = w => rooms.some(r => inRoom(w, r.id) && counted(w, r.need_check !== false));
+const statsOf = uid => summarize(roomWs().filter(w => w.user_id === uid && counted(w, needCheck())),
   roomMembers().find(m => m.user_id === uid)?.joined_at ?? new Date(), room());
 const progress = s => {
   const r = room(), total = Object.values(s.week.counts).reduce((a, b) => a + b, 0);
@@ -271,12 +275,12 @@ const ongoingOf = id => workouts.find(w => w.user_id === id && !w.end_photo && n
 function home() {
   const r = room(), s = statsOf(me.id), rws = roomWs();
   const mineAll = workouts.filter(w => w.user_id === me.id);
-  const done = mineAll.filter(w => w.approved_by).length;
+  const done = mineAll.filter(countedAnywhere).length;
   const mins = totalMinutes(mineAll);
   const kg = weights.filter(w => w.user_id === me.id).map(w => +w.kg);
   const target = me.target_weight ? +me.target_weight : null;
   const bud = buddy(me.id, rws);
-  const toApprove = rws.filter(w => w.user_id !== me.id && w.end_photo && !w.approved_by).length;
+  const toApprove = needCheck() ? rws.filter(w => w.user_id !== me.id && w.end_photo && !w.approved_by).length : 0;
   const friends = players().filter(id => id !== me.id).map(id => ({ id, left: statsOf(id).week.left }));
   const poked = id => pokes.some(k => k.from_id === me.id && k.to_id === id && k.day === today());
   const diff = kg.length > 1 ? +(kg.at(-1) - kg[0]).toFixed(1) : 0;
@@ -528,6 +532,7 @@ function reactBox(w) {
   return `<div class="react">
     ${!w.end_photo ? `<p class="muted">운동 중… 끝 사진 올라오면 확인 가능</p>`
       : w.approved_by ? `<p class="ok"><b>👍 ${esc(nick(w.approved_by))} 확인 완료</b></p>`
+      : !needCheck() ? `<p class="ok"><b>✓ 바로 인정</b> <span class="muted">(이 방은 친구 확인 없음)</span></p>`
       : w.user_id === me.id ? `<p class="muted">친구 확인 기다리는 중…</p>`
       : `<button class="yel small" data-ok="${w.id}">👍 확인해주기</button>`}
     ${cs.map(c => `<p><b>${esc(nick(c.user_id))}</b> ${esc(c.body)}</p>`).join('')}
@@ -574,7 +579,7 @@ function profile(id) {
       </div>`}</div>
     <h2>인증 기록 · ${esc(r.name)}</h2>
     <div class="tiles">${done.map(w => `<div class="tile"><img src="${esc(w.end_photo)}" loading="lazy" alt="">
-      <span>${new Date(w.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })} ${esc(w.kind)} ${w.approved_by ? '✓' : ''}</span></div>`).join('')
+      <span>${new Date(w.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })} ${esc(w.kind)} ${counted(w, needCheck()) ? '✓' : ''}</span></div>`).join('')
       || '<p class="muted">아직 기록이 없어요</p>'}</div>`;
 }
 
@@ -606,16 +611,19 @@ const ruleFields = (r = {}) => `
   <label>운동 종류와 최소 횟수 (쉼표로)</label><input name="kinds" value="${esc(kindsText(r.kinds ?? [{ name: '유산소', min: 1 }, { name: '근력', min: 2 }]))}" placeholder="예: 유산소 1, 근력 2, 요가">
   <label>분기당 쿠폰</label><input name="coupons" type="number" min="0" max="30" value="${r.coupons ?? 3}" required>
   <label>미달 1회당 벌금 (원)</label><input name="fine" type="number" min="0" step="1000" value="${r.fine ?? 10000}" required>
-  <label class="chk"><input name="show_weight" type="checkbox" ${r.show_weight ?? true ? 'checked' : ''}> 몸무게·목표 공개</label>`;
+  <label class="chk"><input name="show_weight" type="checkbox" ${r.show_weight ?? true ? 'checked' : ''}> 몸무게·목표 공개</label>
+  <label class="chk"><input name="need_check" type="checkbox" ${r.need_check ?? true ? 'checked' : ''}> 친구 확인 필요</label>
+  <p class="muted" style="margin:0 0 10px">혼자 쓰는 방이면 끄기: 끝 사진만 올려도 바로 인정</p>`;
 function readRules(f) {
   const v = n => f.elements[n];
-  const out = { weekly: +v('weekly').value, kinds: parseKinds(v('kinds').value), coupons: +v('coupons').value, fine: +v('fine').value, show_weight: v('show_weight').checked };
+  const out = { weekly: +v('weekly').value, kinds: parseKinds(v('kinds').value), coupons: +v('coupons').value, fine: +v('fine').value, show_weight: v('show_weight').checked, need_check: v('need_check').checked };
   if (out.kinds.reduce((a, k) => a + k.min, 0) > out.weekly) throw new Error('종류별 최소 횟수 합이 주 횟수보다 많아요');
   return out;
 }
 const describe = ch => [
   ch.name && `이름 → ${esc(ch.name)}`, ch.weekly && `주 ${ch.weekly}회`, ch.kinds && `종류 ${esc(kindsText(ch.kinds)) || '자유'}`,
   ch.coupons != null && `쿠폰 ${ch.coupons}개`, ch.fine != null && `벌금 ${won(ch.fine)}`, ch.show_weight != null && `몸무게 ${ch.show_weight ? '공개' : '비공개'}`,
+  ch.need_check != null && (ch.need_check ? '친구 확인 필요' : '확인 없이 바로 인정'),
 ].filter(Boolean).join(' · ');
 
 function roomPage() {
@@ -626,7 +634,7 @@ function roomPage() {
   app.innerHTML = `${r ? roomBar() : ''}<h1>${r ? esc(r.name) : '방이 없어요'}</h1>
     ${r ? `<div class="card"><h2>초대 링크</h2><p class="muted" style="word-break:break-all">${esc(link)}</p>
       <button class="yel" id="copy">링크 복사</button></div>
-    <div class="card"><h2>지금 규칙</h2><p>${describe({ weekly: r.weekly, kinds: r.kinds, coupons: r.coupons, fine: r.fine, show_weight: r.show_weight })}</p>
+    <div class="card"><h2>지금 규칙</h2><p>${describe({ weekly: r.weekly, kinds: r.kinds, coupons: r.coupons, fine: r.fine, show_weight: r.show_weight, need_check: r.need_check !== false })}</p>
       <p class="muted">바꾸려면 아래에서 제안 → 멤버 ${mcount}명 중 과반수(${Math.floor(mcount / 2) + 1}명) 찬성하면 바로 적용</p></div>
     ${props.map(p => {
       const vs = votes.filter(v => v.proposal_id === p.id), my = vs.find(v => v.user_id === me.id);
@@ -669,7 +677,7 @@ function roomPage() {
   }
   onSubmit($('#newForm'), async () => {
     const f = $('#newForm'), x = readRules(f);
-    const id = check(await sb.rpc('create_room', { p_name: f.elements.name.value.trim(), p_weekly: x.weekly, p_kinds: x.kinds, p_coupons: x.coupons, p_fine: x.fine, p_show: x.show_weight }));
+    const id = check(await sb.rpc('create_room', { p_name: f.elements.name.value.trim(), p_weekly: x.weekly, p_kinds: x.kinds, p_coupons: x.coupons, p_fine: x.fine, p_show: x.show_weight, p_check: x.need_check }));
     setRoom(id); await load(); $('#nav').hidden = false; location.hash = 'room'; roomPage(); toast('방 만들었어요. 초대 링크 보내요');
   });
   onSubmit($('#joinForm'), async () => {
